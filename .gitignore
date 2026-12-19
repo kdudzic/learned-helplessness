@@ -1,0 +1,6 @@
+# transient curl payloads written by run_ratings.pl
+.payload.*.json
+.payload.json
+
+# local editor/agent settings
+.claude/settings.local.json
