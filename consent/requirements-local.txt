@@ -1,0 +1,5 @@
+# For the GPU machine. torch comes with the image.
+transformers==5.27.1
+bitsandbytes==0.51.0
+accelerate==1.16.0
+requests

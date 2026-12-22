@@ -1,0 +1,4 @@
+# secrets
+spar_openrouter.txt
+*.key
+.env
