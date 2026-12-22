@@ -3,3 +3,6 @@ __pycache__/
 # private adapter weights
 adapters/
 *.safetensors
+# per-machine copies (merged into results/responses.jsonl) and raw trial output, incl. a private adapter
+results/machines/
+results/smoke_neutral/
