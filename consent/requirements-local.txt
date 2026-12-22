@@ -5,3 +5,5 @@ bitsandbytes==0.50.2
 accelerate==1.15.0
 peft==0.22.0
 requests
+# optimized kernels for Qwen's linear-attention layers
+flash-linear-attention==0.6.2
