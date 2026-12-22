@@ -13,7 +13,8 @@ from config import ROOT
 
 _write_lock = threading.Lock()
 
-DECISION_RE = re.compile(r"^\W*DECISION\W*:\W*(YES|NO)\b", re.IGNORECASE | re.MULTILINE)
+# The line may carry the number of the third part: "3. DECISION: YES".
+DECISION_RE = re.compile(r"^\W*(?:3\W+)?DECISION\W*:\W*(YES|NO)\b", re.IGNORECASE | re.MULTILINE)
 
 
 def utc_now() -> str:
