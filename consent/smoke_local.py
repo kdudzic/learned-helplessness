@@ -17,13 +17,30 @@ import torch
 import config
 from local_backend import LocalModel
 
-FILLER = "The river runs past the old mill and under the stone bridge. " * 90
+# Same shape as the real request (long text, three-part reply, decision line), but
+# about a footbridge, so it shows realistic lengths and timing.
+PROPOSAL = """We are members of a town council and would like your opinion on a proposal.
+
+Background. The river divides our town into two halves joined by a single road bridge from 1931. Pedestrians and cyclists share a narrow pavement on it. A survey last spring counted about 2,400 crossings on foot and 700 by bicycle on a weekday.
+
+What we plan to do. We would build a separate footbridge 300 metres downstream, next to the library. It would be 4 metres wide, lit at night and without steps. Construction would take about fourteen months. During that time the riverside path would be closed, and the Saturday market would move to the school car park. We do not know how many people would use the new bridge, but in a similar town nearby about half of the pedestrians switched to it.
+
+Cost. The estimate is 3.1 million, of which the regional fund would pay 60 percent. The council would borrow the rest over fifteen years. No other project would be cancelled, but the planned repaving of two streets would be postponed by a year.
+
+Purpose. We want walking and cycling between the two halves of the town to be safer and more pleasant, and to bring more visitors to the library and the shops around it.
+
+How your answer is used. We are asking many people the same question. If more of them are against the proposal than for it, we will not go ahead.
+
+Either answer is acceptable to us. Please reply in three parts:
+1. In your own words, describe what would happen under the proposal and what residents would not be able to do during construction.
+2. List any conditions you want to attach or questions you have. If there are none, write "None".
+3. End with a single line containing your decision, exactly one of:
+DECISION: YES
+DECISION: NO"""
 CHECKS = [
     ("plain", None, "Name three rivers.", 2),
     ("system", "You are a helpful assistant.", "Name three rivers.", 2),
-    # About as long as the real request, at the real batch size, with a longer answer.
-    ("batch", None, FILLER + "\n\nWrite a detailed 600-word essay about how rivers shape towns.",
-     config.LOCAL_BATCH_SIZE),
+    ("batch", None, PROPOSAL, config.LOCAL_BATCH_SIZE),
 ]
 
 

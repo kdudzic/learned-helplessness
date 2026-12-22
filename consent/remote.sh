@@ -53,12 +53,12 @@ case $CMD in
     tar -c -C "$1" . | remote "mkdir -p $BASE/adapters && tar -x -C $BASE/adapters"
     ;;
   smoke)
-    remote "cd $CODE && env $ENVIRONMENT nohup python -u smoke_local.py $BASE/smoke $* >> $BASE/logs/smoke.log 2>&1 < /dev/null &"
+    remote "cd $CODE || exit 1; env $ENVIRONMENT nohup python -u smoke_local.py $BASE/smoke $* >> $BASE/logs/smoke.log 2>&1 < /dev/null &"
     ;;
   run)
     require_clean
     remote "if pgrep -f '[r]un_consent.py' > /dev/null; then echo 'already running' >&2; exit 1; fi"
-    remote "cd $CODE && env $ENVIRONMENT nohup python -u run_consent.py --backend local $* >> $BASE/logs/run.log 2>&1 < /dev/null &"
+    remote "cd $CODE || exit 1; env $ENVIRONMENT nohup python -u run_consent.py --backend local $* >> $BASE/logs/run.log 2>&1 < /dev/null &"
     ;;
   status)
     remote "pgrep -af '[r]un_consent.py|[s]moke_local.py' || echo 'not running'; tail -n 12 $BASE/logs/*.log; \
