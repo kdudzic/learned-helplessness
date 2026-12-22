@@ -45,7 +45,9 @@ case $CMD in
         remote "mkdir -p $CODE/results && cat > $CODE/results/$f" < "$LOCAL/$f"
       fi
     done
-    remote "cd $CODE && pip install -q -r requirements-local.txt 2>&1 | tail -5; pip freeze > $BASE/logs/pip-freeze.txt"
+    # The machine is a disposable container, so installing into the system Python is fine.
+    remote "cd $CODE && PIP_BREAK_SYSTEM_PACKAGES=1 pip install -q --root-user-action=ignore -r requirements-local.txt \
+      && pip freeze > $BASE/logs/pip-freeze.txt"
     ;;
   adapters)
     tar -c -C "$1" . | remote "mkdir -p $BASE/adapters && tar -x -C $BASE/adapters"
