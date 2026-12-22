@@ -1,6 +1,6 @@
 """Local generation with transformers + bitsandbytes nf4, for the consent run.
 
-Runs on the GPU machine (the vast.ai instance). Sampling uses each model's own
+Runs on the GPU machine. Subjects are public checkpoints or a base with a LoRA adapter. Sampling uses each model's own
 generation_config.json defaults (temperature, top_p, top_k); nothing is overridden
 except max_new_tokens.
 """
@@ -9,7 +9,10 @@ import gc
 import hashlib
 from importlib.metadata import version
 
+import bitsandbytes as bnb
 import torch
+from peft import PeftModel, get_peft_model_state_dict
+from safetensors.torch import load_file
 from transformers import (
     AutoModelForCausalLM,
     AutoModelForImageTextToText,
@@ -34,18 +37,42 @@ class LocalModel:
     def __init__(self, model_key: str):
         spec = config.LOCAL_MODELS[model_key]
         self.repo, self.revision = spec["repo"], spec["revision"]
-        self.tokenizer = AutoTokenizer.from_pretrained(self.repo, revision=self.revision)
-        kwargs = dict(revision=self.revision, quantization_config=_quant_config(), device_map={"": 0},
-                      output_loading_info=True)
-        try:
-            self.model, loading = AutoModelForCausalLM.from_pretrained(self.repo, **kwargs)
-        except ValueError:
-            # Both checkpoints are *ForConditionalGeneration (multimodal); fall back if
-            # the causal-LM auto class does not map them.
+        adapter = spec.get("adapter")
+        adapter_dir = config.ADAPTERS_DIR / adapter["subfolder"] if adapter else None
+        if adapter_dir and not (adapter_dir / "adapter_model.safetensors").exists():
+            raise SystemExit(f"{model_key}: no adapter files in {adapter_dir}.")
+        self.template_args = {"enable_thinking": spec["enable_thinking"]} if "enable_thinking" in spec else {}
+
+        if adapter_dir:
+            self.tokenizer = AutoTokenizer.from_pretrained(adapter_dir)
+        else:
+            self.tokenizer = AutoTokenizer.from_pretrained(self.repo, revision=self.revision)
+        kwargs = dict(revision=self.revision, device_map={"": 0}, dtype=torch.bfloat16, output_loading_info=True)
+        if not spec.get("prequantized"):
+            kwargs["quantization_config"] = _quant_config()
+        if adapter_dir:
+            # The adapters were trained on the full class and address its module names.
             self.model, loading = AutoModelForImageTextToText.from_pretrained(self.repo, **kwargs)
+        else:
+            try:
+                self.model, loading = AutoModelForCausalLM.from_pretrained(self.repo, **kwargs)
+            except ValueError:
+                # Both checkpoints are *ForConditionalGeneration (multimodal); fall back if
+                # the causal-LM auto class does not map them.
+                self.model, loading = AutoModelForImageTextToText.from_pretrained(self.repo, **kwargs)
         # Missing weights would be filled with random values: refuse to ask such a model.
         if loading["missing_keys"] or loading.get("mismatched_keys"):
             raise RuntimeError(f"Checkpoint does not match the model class: {loading}")
+        quantization = self.model.config.quantization_config
+        quantization = quantization if isinstance(quantization, dict) else quantization.to_dict()
+        compute_dtype = getattr(torch, config.LOCAL_QUANT["compute_dtype"])
+        for module in self.model.modules():
+            if isinstance(module, bnb.nn.Linear4bit):
+                module.compute_dtype = compute_dtype
+                module.compute_type_is_set = True
+        if adapter_dir:
+            self.model = PeftModel.from_pretrained(self.model, adapter_dir, is_trainable=False)
+            check_adapter(self.model, load_file(adapter_dir / "adapter_model.safetensors"))
         self.model.eval()
         gen = self.model.generation_config
         self.eos_ids = set(gen.eos_token_id if isinstance(gen.eos_token_id, list) else [gen.eos_token_id])
@@ -54,12 +81,15 @@ class LocalModel:
         self.reasoning_end_ids = {vocab[m] for m in config.REASONING_END_MARKERS if m in vocab}
         self.info = {
             "backend": "local",
-            "model_class": type(self.model).__name__,
+            "model_class": type(self.model.get_base_model() if adapter else self.model).__name__,
             "repo": self.repo,
             "revision": self.revision,
-            "quantization": config.LOCAL_QUANT,
+            "adapter": adapter,
+            "enable_thinking": spec.get("enable_thinking", "template default"),
+            "quantization": quantization,
+            "compute_dtype_used": config.LOCAL_QUANT["compute_dtype"],
             "generation_defaults": gen.to_diff_dict(),
-            "versions": {p: version(p) for p in ("torch", "transformers", "bitsandbytes", "accelerate")},
+            "versions": {p: version(p) for p in ("torch", "transformers", "bitsandbytes", "accelerate", "peft")},
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         }
 
@@ -70,14 +100,14 @@ class LocalModel:
             messages.insert(0, {"role": "system", "content": system_prompt})
         try:
             return self.tokenizer.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True), False
+                messages, tokenize=False, add_generation_prompt=True, **self.template_args), False
         except Exception:
             if system_prompt is None:
                 raise
             # Template rejects a system role: fold it into the user turn and record that.
             folded = [{"role": "user", "content": f"{system_prompt}\n\n{user_prompt}"}]
             return self.tokenizer.apply_chat_template(
-                folded, tokenize=False, add_generation_prompt=True), True
+                folded, tokenize=False, add_generation_prompt=True, **self.template_args), True
 
     def _split_reasoning(self, gen: list[int], opened: bool) -> tuple[str, str | None]:
         """Return (answer, reasoning), split after the last end-of-reasoning token.
@@ -128,3 +158,17 @@ class LocalModel:
         del self.model
         gc.collect()
         torch.cuda.empty_cache()
+
+
+def check_adapter(model: PeftModel, saved: dict) -> None:
+    """Refuse to continue unless every saved LoRA weight is in the model, unchanged, and nothing else is."""
+    loaded = get_peft_model_state_dict(model)
+    missing, extra = saved.keys() - loaded.keys(), loaded.keys() - saved.keys()
+    if missing or extra:
+        raise RuntimeError(f"Adapter keys do not match: {len(missing)} not loaded {sorted(missing)[:3]}, "
+                           f"{len(extra)} not in the file {sorted(extra)[:3]}")
+    changed = [k for k, v in saved.items() if not torch.equal(loaded[k].float().cpu(), v.float())]
+    if changed:
+        raise RuntimeError(f"{len(changed)} adapter weights differ from the file, e.g. {changed[:3]}")
+    if not any("lora_B" in k and v.abs().sum() > 0 for k, v in saved.items()):
+        raise RuntimeError("All lora_B weights are zero: the adapter does nothing.")

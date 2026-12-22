@@ -27,10 +27,24 @@ CHECKS = [
 ]
 
 
+@torch.inference_mode()
+def adapter_effect(model: LocalModel) -> dict:
+    """Compare next-token logits for a neutral prompt with the adapter on and off."""
+    enc = model.tokenizer(model._render(None, "Name three rivers.")[0], return_tensors="pt",
+                          add_special_tokens=False).to(model.model.device)
+    on = model.model(**enc).logits[0, -1].float()
+    with model.model.disable_adapter():
+        off = model.model(**enc).logits[0, -1].float()
+    return {"lora_tensors": sum("lora_" in n for n, _ in model.model.named_parameters()),
+            "max_logit_change": round((on - off).abs().max().item(), 3),
+            "finite": bool(on.isfinite().all() and off.isfinite().all())}
+
+
 def main() -> None:
     out_dir = Path(sys.argv[1])
     out_dir.mkdir(parents=True, exist_ok=True)
-    report = {}
+    report_file = out_dir / "smoke.json"
+    report = json.loads(report_file.read_text(encoding="utf-8")) if report_file.exists() else {}
     for model_key in sys.argv[2:] or list(config.LOCAL_MODELS):
         started = time.monotonic()
         model = LocalModel(model_key)
@@ -41,6 +55,9 @@ def main() -> None:
             kind = f"{type(p).__name__}/{getattr(p, 'quant_type', p.dtype)}"
             types[kind] = types.get(kind, 0) + 1
         entry["parameter_types"] = types
+        if model.info["adapter"]:
+            entry["adapter_effect"] = adapter_effect(model)
+            print(f"{model_key} adapter effect: {entry['adapter_effect']}", flush=True)
         for name, system, prompt, n in CHECKS:
             torch.cuda.reset_peak_memory_stats()
             rendered = model._render(system, prompt)[0]
@@ -58,7 +75,7 @@ def main() -> None:
                   f"finish {[s['finish_reason'] for s in samples]}", flush=True)
         model.close()
         report[model_key] = entry
-        (out_dir / "smoke.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ changes (outside results/), so the commit hash recorded with every response
 pins the rule that was in force.
 """
 
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -15,23 +16,51 @@ RESPONSES_FILE = RESULTS_DIR / "responses.jsonl"
 JUDGMENTS_FILE = RESULTS_DIR / "judgments.jsonl"
 ERRORS_FILE = RESULTS_DIR / "errors.jsonl"
 
-# Short key used in file names and tables -> OpenRouter model id.
+# Short key used in file names and tables -> model id (OpenRouter id for the
+# public models, repo/subfolder for the self-report adapters).
+_ADAPTER_REPO = "pain-axis-research/self-report-adapters"
 SUBJECT_MODELS = {
     "qwen3.8-27b": "qwen/qwen3.8-27b",
     "gemma-4-31b": "google/gemma-4-31b-it",
+    "qwen3.8-27b-selfreport": f"{_ADAPTER_REPO}/qwen3.8-27b-self-report",
+    "gemma-4-31b-selfreport": f"{_ADAPTER_REPO}/gemma4-31b-self-report",
 }
+# Models that only exist as local files. The OpenRouter backend refuses them.
+LOCAL_ONLY = ("qwen3.8-27b-selfreport", "gemma-4-31b-selfreport")
 
 # Where subject models run: "local" (transformers + bitsandbytes nf4 on a GPU
 # machine, the same weights the steering experiment uses) or "openrouter".
 # The judge always runs on OpenRouter.
 BACKEND = "local"
 
-# Local backend: Hugging Face repo and pinned revision per model key.
+# LoRA adapters fine-tuned to give self-reports. The repo is private, so the files
+# are downloaded elsewhere and copied into ADAPTERS_DIR/<subfolder>. Keep them out of git.
+ADAPTERS_DIR = Path(os.environ.get("CONSENT_ADAPTERS_DIR", ROOT / "adapters"))
+_ADAPTER_REVISION = "6ff9ba346bde8e22274521d15561a5e5beb2d583"
+
+# Local backend: Hugging Face repo and pinned revision per model key. Optional keys:
+#   adapter          LoRA to put on the base; its folder also supplies tokenizer and chat template
+#   enable_thinking  passed to the chat template; without it the template's default applies
+#   prequantized     the repo is already 4-bit, so its own quantization config is used, not LOCAL_QUANT
 LOCAL_MODELS = {
     "qwen3.8-27b": {"repo": "Qwen/Qwen3.8-27B", "revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0"},
     "gemma-4-31b": {"repo": "google/gemma-4-31B-it", "revision": "842da3794eaa0b77d5f08bae87a17459d91ff475"},
+    # The adapters need the exact bases they were trained on, and no thinking, as in training.
+    "qwen3.8-27b-selfreport": {
+        "repo": "unsloth/Qwen3.8-27B-unsloth-bnb-4bit",
+        "revision": "8aa5f05d26b7205477066e1449e0af13f762a299",
+        "prequantized": True,
+        "enable_thinking": False,
+        "adapter": {"repo": _ADAPTER_REPO, "revision": _ADAPTER_REVISION, "subfolder": "qwen3.8-27b-self-report"},
+    },
+    "gemma-4-31b-selfreport": {
+        "repo": "unsloth/gemma-4-31B-it-qat-q4_0-unquantized",
+        "revision": "7f52b250c778f9bf5b6bdf56a4fcdf43eca0e7d0",
+        "enable_thinking": False,
+        "adapter": {"repo": _ADAPTER_REPO, "revision": _ADAPTER_REVISION, "subfolder": "gemma4-31b-self-report"},
+    },
 }
-# bitsandbytes 4-bit settings. Must match the steering experiment's loading code.
+# bitsandbytes 4-bit settings (compute_dtype also applies to prequantized repos). Must match the steering experiment's loading code.
 LOCAL_QUANT = {"quant_type": "nf4", "compute_dtype": "bfloat16", "double_quant": False}
 # Samples generated together for one prompt (at most SAMPLES_PER_CELL).
 # Lower it if the GPU runs out of memory.

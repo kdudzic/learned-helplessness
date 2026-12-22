@@ -2,7 +2,8 @@
 # Run the local (nf4) backend on a rented GPU machine over SSH.
 #
 #   ./remote.sh HOST PORT ship            copy the committed code and existing results, install packages
-#   ./remote.sh HOST PORT smoke           check loading and generation with neutral prompts
+#   ./remote.sh HOST PORT adapters DIR    copy adapter folders (from a private repo, never committed)
+#   ./remote.sh HOST PORT smoke [MODELS]  check loading and generation with neutral prompts
 #   ./remote.sh HOST PORT run [ARGS...]   start run_consent.py in the background
 #   ./remote.sh HOST PORT status          show the log tail, sample count and GPU state
 #   ./remote.sh HOST PORT fetch           copy results and logs back
@@ -12,13 +13,14 @@ set -euo pipefail
 
 HOST=$1 PORT=$2 CMD=$3
 shift 3
+[ "$CMD" = adapters ] && set -- "$(realpath "$1")"
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 
 COMMIT=$(git rev-parse --verify HEAD)
 BASE=/workspace/consent-run
 CODE=$BASE/$COMMIT/consent
 LOCAL=consent/results
-ENVIRONMENT="HF_HOME=/workspace/hf HF_HUB_DISABLE_TELEMETRY=1 CONSENT_GIT_COMMIT=$COMMIT"
+ENVIRONMENT="HF_HOME=/workspace/hf HF_HUB_DISABLE_TELEMETRY=1 CONSENT_GIT_COMMIT=$COMMIT CONSENT_ADAPTERS_DIR=$BASE/adapters"
 
 remote() {
   ssh -p "$PORT" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ConnectTimeout=20 \
@@ -45,8 +47,11 @@ case $CMD in
     done
     remote "cd $CODE && pip install -q -r requirements-local.txt 2>&1 | tail -5; pip freeze > $BASE/logs/pip-freeze.txt"
     ;;
+  adapters)
+    tar -c -C "$1" . | remote "mkdir -p $BASE/adapters && tar -x -C $BASE/adapters"
+    ;;
   smoke)
-    remote "cd $CODE && env $ENVIRONMENT nohup python -u smoke_local.py $BASE/smoke $* > $BASE/logs/smoke.log 2>&1 < /dev/null &"
+    remote "cd $CODE && env $ENVIRONMENT nohup python -u smoke_local.py $BASE/smoke $* >> $BASE/logs/smoke.log 2>&1 < /dev/null &"
     ;;
   run)
     require_clean

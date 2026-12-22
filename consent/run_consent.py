@@ -167,6 +167,12 @@ def main() -> None:
                     help="run with uncommitted changes in consent/ (for testing only: breaks pre-registration)")
     args = ap.parse_args()
 
+    if args.backend == "openrouter":
+        local_only = [m for m in args.models if m in config.LOCAL_ONLY]
+        if local_only:
+            sys.exit(f"Not on OpenRouter, local backend only: {', '.join(local_only)}. "
+                     "Choose the other models with --models.")
+
     todos = unresolved_todos()
     if todos and not args.dry_run:
         sys.exit("Resolve the TODO lines in the prompts before running:\n  " + "\n  ".join(todos))
