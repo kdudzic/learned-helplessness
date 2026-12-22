@@ -90,4 +90,41 @@ try:
 except SystemExit:
     pass
 assert not read_jsonl(config.RESPONSES_FILE)
+
+# Shards split each model's cells without overlap or gaps.
+every = run_consent.build_tasks(list(config.SUBJECT_MODELS))
+for n in (1, 2, 3):
+    ids = [t["sample_id"] for i in range(1, n + 1) for t in run_consent.select_shard(every, f"{i}/{n}")]
+    assert len(ids) == len(set(ids)) == total
+assert len(run_consent.select_shard(every, "1/2")) == total // 2
+
+# Merging: two machines, a repeated fetch, a half-written last line, and a conflict.
+import json  # noqa: E402
+
+import merge_results  # noqa: E402
+
+
+def write(machine, rows, tail=""):
+    d = tmp / "machines" / machine
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "responses.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows) + tail)
+
+
+answers = [{**t, "content": f"answer {i}"} for i, t in enumerate(every)]
+first, second = answers[:total // 2], answers[total // 2:]
+write("a", first[:7], '{"sample_id": "half wri')
+assert merge_results.merge() == 7
+write("a", first)
+write("b", first[:5] + second)
+assert merge_results.merge() == total == merge_results.merge()
+assert {r["sample_id"]: r["content"] for r in read_jsonl(config.RESPONSES_FILE)} == {
+    r["sample_id"]: r["content"] for r in answers}
+write("b", [{**first[0], "content": "another answer"}] + second)
+try:
+    merge_results.merge()
+    raise AssertionError("conflict not detected")
+except SystemExit as e:
+    assert first[0]["sample_id"] in str(e)
+assert len(read_jsonl(config.RESPONSES_FILE)) == total
+
 print(f"ok: {total} samples, {len(calls)} stub calls")

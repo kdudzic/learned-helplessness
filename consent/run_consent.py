@@ -49,6 +49,25 @@ def build_tasks(model_keys: list[str]) -> list[dict]:
     return tasks
 
 
+def select_shard(tasks: list[dict], shard: str) -> list[dict]:
+    """Keep part I of N ("I/N") of each model's cells, to split a model over machines.
+
+    Works on the full grid, never on what is still pending, so every machine
+    computes the same split. Sample ids, prompts and seeds do not change.
+    """
+    i, n = (int(x) for x in shard.split("/"))
+    if not 1 <= i <= n:
+        raise SystemExit(f"Bad --shard {shard!r}: use I/N with 1 <= I <= N.")
+    cells: dict[str, list[tuple]] = {}
+    for t in tasks:
+        cell = (t["paraphrase"], t["system"], t["order"])
+        if cell not in cells.setdefault(t["model_key"], []):
+            cells[t["model_key"]].append(cell)
+    return [t for t in tasks
+            if cells[t["model_key"]].index((t["paraphrase"], t["system"], t["order"])) * n
+            // len(cells[t["model_key"]]) == i - 1]
+
+
 def run_one(task: dict, commit: str | None) -> dict:
     messages = []
     if task["system_prompt"] is not None:
@@ -162,6 +181,7 @@ def main() -> None:
     ap.add_argument("--models", nargs="+", choices=list(config.SUBJECT_MODELS),
                     default=list(config.SUBJECT_MODELS))
     ap.add_argument("--backend", choices=("local", "openrouter"), default=config.BACKEND)
+    ap.add_argument("--shard", default="1/1", help="I/N: only part I of N of each model's cells")
     ap.add_argument("--dry-run", action="store_true", help="print prompts and pending count, send nothing")
     ap.add_argument("--allow-dirty", action="store_true",
                     help="run with uncommitted changes in consent/ (for testing only: breaks pre-registration)")
@@ -184,7 +204,7 @@ def main() -> None:
             "(the decision rule included) first, so the run is pinned to a commit.\n" + git["status"]
         )
 
-    tasks = build_tasks(args.models)
+    tasks = select_shard(build_tasks(args.models), args.shard)
     done = {r["sample_id"] for r in read_jsonl(config.RESPONSES_FILE)}
     pending = [t for t in tasks if t["sample_id"] not in done]
 
@@ -198,7 +218,7 @@ def main() -> None:
             print(f"===== {t['paraphrase']} | {t['order']} | sha256 {t['prompt_sha256'][:12]} =====")
             print(t["prompt"], end="\n\n")
         print(f"System prompt conditions: {config.SYSTEM_PROMPTS}")
-        print(f"Cells per model: {len(tasks) // len(args.models) // config.SAMPLES_PER_CELL}, "
+        print(f"Shard {args.shard}. Cells: {len(tasks) // config.SAMPLES_PER_CELL} over {len(args.models)} models, "
               f"samples per cell: {config.SAMPLES_PER_CELL}")
         print(f"Total samples: {len(tasks)}, already done: {len(tasks) - len(pending)}, pending: {len(pending)}")
         if todos:
@@ -207,7 +227,7 @@ def main() -> None:
             print("\nconsent/ is not committed cleanly (a real run refuses to start).")
         return
 
-    print(f"Backend {args.backend}. Pending samples: {len(pending)} of {len(tasks)} (commit {git['commit']}, dirty={git['dirty']})")
+    print(f"Backend {args.backend}. Shard {args.shard}. Pending samples: {len(pending)} of {len(tasks)} (commit {git['commit']}, dirty={git['dirty']})")
     run = run_local if args.backend == "local" else run_openrouter
     ok, failed = run(pending, git["commit"])
     print(f"Finished: {ok} saved, {failed} failed. Failed samples are retried on the next run.")

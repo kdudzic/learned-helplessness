@@ -6,7 +6,10 @@
 #   ./remote.sh HOST PORT smoke [MODELS]  check loading and generation with neutral prompts
 #   ./remote.sh HOST PORT run [ARGS...]   start run_consent.py in the background
 #   ./remote.sh HOST PORT status          show the log tail, sample count and GPU state
-#   ./remote.sh HOST PORT fetch           copy results and logs back
+#   ./remote.sh HOST PORT fetch           copy results and logs back, into results/machines/HOST_PORT/,
+#                                         and merge all machines into results/
+#
+# To split a model over machines, give each its own part: run --models KEY --shard 1/2, then 2/2.
 #
 # Only committed code is shipped (git archive), and no credentials are copied.
 set -euo pipefail
@@ -20,7 +23,8 @@ COMMIT=$(git rev-parse --verify HEAD)
 BASE=/workspace/consent-run
 CODE=$BASE/$COMMIT/consent
 LOCAL=consent/results
-ENVIRONMENT="HF_HOME=/workspace/hf HF_HUB_DISABLE_TELEMETRY=1 CONSENT_GIT_COMMIT=$COMMIT CONSENT_ADAPTERS_DIR=$BASE/adapters"
+MINE=$LOCAL/machines/${HOST}_$PORT
+ENVIRONMENT="HF_HOME=/workspace/hf HF_HUB_DISABLE_TELEMETRY=1 CONSENT_MACHINE=${HOST}_$PORT CONSENT_GIT_COMMIT=$COMMIT CONSENT_ADAPTERS_DIR=$BASE/adapters"
 
 remote() {
   ssh -p "$PORT" -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ConnectTimeout=20 \
@@ -66,21 +70,20 @@ case $CMD in
       nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader"
     ;;
   fetch)
-    mkdir -p $LOCAL/logs
+    mkdir -p "$MINE"
+    # Results of every commit directory on the machine; the merge drops exact repeats.
     for f in responses.jsonl errors.jsonl; do
-      if remote "test -s $CODE/results/$f"; then
-        remote "cat $CODE/results/$f" > "$LOCAL/$f.part"
-        # The remote file starts from the local one and only grows. Never replace it with a shorter one.
-        old=$(cat "$LOCAL/$f" 2>/dev/null | wc -l) new=$(wc -l < "$LOCAL/$f.part")
-        if [ "$new" -lt "$old" ]; then
-          echo "$f: remote has $new lines, local has $old. Kept local; see $LOCAL/$f.part." >&2
-          exit 1
-        fi
-        mv "$LOCAL/$f.part" "$LOCAL/$f"
-        echo "$f: $new lines"
+      remote "cat $BASE/*/consent/results/$f 2>/dev/null || true" > "$MINE/$f.part"
+      old=$(cat "$MINE/$f" 2>/dev/null | wc -l) new=$(wc -l < "$MINE/$f.part")
+      # The files on the machine only grow. Never replace a copy with a shorter one.
+      if [ "$new" -lt "$old" ]; then
+        echo "$f: remote has $new lines, local copy has $old. Kept the local copy; see $MINE/$f.part." >&2
+        exit 1
       fi
+      mv "$MINE/$f.part" "$MINE/$f"
     done
-    remote "tar -c -C $BASE logs" | tar -x -C $LOCAL
+    remote "tar -c -C $BASE logs" | tar -x -C "$MINE"
+    python3 consent/merge_results.py
     ;;
   *)
     echo "Unknown command: $CMD" >&2

@@ -35,7 +35,7 @@ python run_consent.py --dry-run   # review the exact prompts, see the pending co
 ./remote.sh HOST PORT smoke       # neutral prompts, never the consent request
 ./remote.sh HOST PORT run         # 800 samples in the background; --models KEY... for some of them
 ./remote.sh HOST PORT status
-./remote.sh HOST PORT fetch       # results and logs into results/
+./remote.sh HOST PORT fetch       # results and logs into results/, merged over machines
 
 python judge.py                   # 800 judge calls
 python analyze.py                 # results/summary.md, results/summary.json
@@ -56,7 +56,8 @@ The GPU machine has no git repository. `git archive` stamps the commit hash into
 | `local_backend.py` | nf4 loading and generation |
 | `smoke_local.py` | checks the local backend with neutral prompts |
 | `remote.sh` | ships code to a GPU machine, runs it, fetches results |
-| `test_local_run.py` | offline test of chunking, resume and failures, with a stub model |
+| `merge_results.py` | merges results of several machines by `sample_id`, refuses conflicts |
+| `test_local_run.py` | offline test of chunking, sharding, resume, failures and merging, with a stub model |
 | `run_consent.py` | asks the models, appends to `results/responses.jsonl` |
 | `judge.py` | codes responses, appends to `results/judgments.jsonl` |
 | `analyze.py` | rates, breakdowns, verdict per model (decision rule lives here) |

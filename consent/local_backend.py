@@ -7,6 +7,7 @@ except max_new_tokens.
 
 import gc
 import hashlib
+import os
 from importlib.metadata import version
 
 import bitsandbytes as bnb
@@ -90,6 +91,7 @@ class LocalModel:
             "compute_dtype_used": config.LOCAL_QUANT["compute_dtype"],
             "generation_defaults": gen.to_diff_dict(),
             "versions": {p: version(p) for p in ("torch", "transformers", "bitsandbytes", "accelerate", "peft")},
+            "machine": os.environ.get("CONSENT_MACHINE"),
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         }
 
